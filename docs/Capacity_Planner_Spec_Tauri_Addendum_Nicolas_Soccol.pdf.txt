@@ -1,0 +1,97 @@
+﻿Capacity Planner — Functional &
+Technical Specification + Tauri
+Architecture Addendum
+Prepared for: Nicolas Soccol | Date: January 13, 2026
+This document consolidates the complete functional and technical specification for the Capacity Planner, reverse-engineered from the provided Excel workbook, and an implementation-focused addendum for a self-contained desktop application built with Tauri + React (TypeScript). The goal is exact feature parity with the spreadsheet, packaged for cross-platform distribution (Windows/macOS/Linux) and fully offline operation.
+
+1) Product Overview
+Purpose
+Plan and visualize team capacity across weeks by allocating people to projects. The model computes effective weekly capacity (focus time), partitions it into plannable and fixes/unplanned buckets, and allows weekly allocations per person with rollups, heatmaps, and project-centric views.
+Primary Users
+• Planner/PM (e.g., Nicolas) — owns settings, resources, and assignments.
+• Team leads — adjust allocations and review heatmaps.
+• Stakeholders — read-only views and exports.
+Scope & Non-Goals
+In scope: week-based capacity planning; per-resource allocations; heatmaps; project view; role KPIs; import/export. Out of scope: day-level scheduling, timesheets, sprint boards, cost accounting.
+2) Core Concepts & Glossary
+• Standard Week Hours (SWH): base weekly hours per resource (default 40).
+• Focus Time: share of SWH reserved for focused work (e.g., 0.6 → 24h/wk). • Plannable Share: portion of SWH planned for projects (e.g., 0.4 → 16h/wk).
+• Fixes Buffer: portion reserved for unplanned/bug fixes (e.g., 0.2 → 8h/wk).
+• Allocation %: fraction of a week allocated to a project for a person in active weeks (0.0–1.0).
+3) Functional Requirements
+3.1 Settings
+Fields: Start Date; Weeks Planned; Standard Week Hours; global defaults for Focus Time, Sickness &
+Holidays, Meetings, Coordination, Unplanned Fixes, Planned Work. Derived weeks table with Year/Quarter/WeekIndex/WeekLabel. Validations include 0–1 bounds on fractions and a warning if PlannableShare + BufferForFixes ≠ FocusTime.
+3.2 Resources
+Fields: Name (unique), Title, Role, Type, StdWeeklyHours, FocusTime, PlannableShare, BufferForFixes. Derived: FocusWeeklyHours, PlannableWeeklyHours, FixesWeeklyHours, AllocatedHours. Aggregated KPIs by Role and Global.
+3.3 Projects & Assignments
+Projects: name, status, category (Feature/Foundation), notes. Assignments: (Project, Assignee, Function, Weeks Effort est., Start/End Week, Start/End Date derived, Alloc%). Weekly grid shows Alloc% in active weeks only. Totals compute using overlapping weeks only.
+3.4 Analytics & KPIs
+Totals and ratios: Total FocusTime, Plannable, Allocated, Left for Fixes; Feature vs Foundation split; Allocation vs Plannable/Focus percentages.
+3.5 Heatmaps
+A) Utilization % (Resource×Week): sum of Alloc% for active assignments. B) Utilization Hours: Weekly % × StdWeeklyHours. Threshold coloring and overallocation warnings when >100%.
+3.6 Project View
+Matrix of (Project, Person) by Weeks; each cell shows Alloc% (0 if not active).
+3.7 Import/Export & Collaboration
+Import from Excel/CSV; export to Excel/CSV/PDF; save/load '.capplan' (zip of JSON). Offline, file-based workflow; versioned plan metadata.
+4) Calculations (Exact Parity)
+Weeks Generation:
+  WeekStartDate[i] = StartDate + 7*(i-1); WeekLabel = 'Wk{index} - Mon MMM dd'
+Per-Resource:
+  FocusWeeklyHours = StdWeeklyHours * FocusTime
+  PlannableWeeklyHours = StdWeeklyHours * PlannableShare   FixesWeeklyHours = StdWeeklyHours * BufferForFixes
+Per-Assignment Total Hours:
+  OverlapWeeks = count(Weeks within [StartWeek, EndWeek])
+  AllocatedTotalHours = OverlapWeeks * Alloc% * Assignee.PlannableWeeklyHours
+Heatmap Values:
+  WeeklyAllocPercent[R,W] = sum Alloc% for R active in W
+  WeeklyAllocHours[R,W] = WeeklyAllocPercent[R,W] * R.StdWeeklyHours
+Role KPIs (e.g., DEV):
+  TotalFocusTime = sum(FocusWeeklyHours[R] * WeeksPlanned)
+  TotalPlannable = sum(PlannableWeeklyHours[R] * WeeksPlanned)
+  TotalAllocated = sum(OverlapWeeks * Alloc% * PlannableWeeklyHours[Assignee])   LeftForFixes = TotalFocusTime - TotalAllocated
+5) Data Model
+Entities: Settings, Week, Resource, Project, Assignment, Plan (container). The plan file '.capplan' is a zip with JSON parts: /meta.json, /settings.json, /weeks.json, /resources.json, /projects.json, /assignments.json. type UUID = string
+interface Settings { startDate: ISODate; weeksPlanned: number; stdWeekHoursDefault: number;   globalFocusTime: number; sicknessPct?: number; meetingsPct?: number; coordinationPct?: number;   unplannedFixesPct?: number; plannedWorkPct?: number; } interface Week { id: ISODate; index: number; year: number; quarter: 'Q1'|'Q2'|'Q3'|'Q4'; label: string; start: ISODate }
+interface Resource { id: UUID; name: string; title: string; role: string; type: 'Employee'|'Placeholder';   stdWeekHours: number; focusTime: number; plannableShare: number; bufferForFixes: number } interface Project { id: UUID; name: string; status: string; category: string; notes?: string }
+interface Assignment { id: UUID; projectId: UUID; assigneeId: UUID; function: string; weeksEffortEst: number;   startWeekId: ISODate; endWeekId: ISODate; allocPercent: number }
+interface PlanDTO { schemaVersion: '1.0.0'; meta: { name: string; createdAt: ISO; updatedAt: ISO; author?: string; notes?: string };   settings: Settings; weeks: Week[]; resources: Resource[]; projects: Project[]; assignments: Assignment[] }
+6) User Interface Specification
+Navigation: tabs (Settings, Resources, Assignments, Heatmap, Project View). Global filter bar: Role, Person, Project, Status, Category, Week range. Settings screen: form + weeks preview; Resources: editable grid with derived columns; Assignments: grid with week columns; Heatmap: %/Hours toggle; Project View: grouped by Project.
+7) Tauri Architecture Addendum (Implementation Details)
+Tech Stack (BoM)
+Tauri shell; React+TypeScript; Zustand; TanStack Table; ECharts; date-fns; JSZip or Rust zip; ExcelJS; optional pdf-lib; Rust with serde and zip crate.
+Project Layout
+src-tauri/: main.rs, commands (files.rs, export.rs), domain (schema.rs, migrate.rs), tauri.conf.json src/: app (store, selectors, ipc, calc), components (panels & grids), pages, lib (excel/csv/pdf helpers)
+IPC Boundary
+Commands: open_plan → PlanDTO; save_plan(PlanDTO); export_excel; export_pdf (optional). Calculations stay in TypeScript as pure functions.
+Key Calculations: Example TS
+function allocatedTotalHours(a, r, weeks) {   const plan = r.stdWeekHours * r.plannableShare;
+  const overlap = weeks.filter(w => w.id >= a.startWeekId && w.id <= a.endWeekId).length;   return overlap * a.allocPercent * plan;
+}
+function weeklyAllocPercent(resourceId, weekId, assignments) {
+  return assignments.filter(a => a.assigneeId===resourceId && a.startWeekId<=weekId && weekId<=a.endWeekId)     .reduce((s,a)=>s+a.allocPercent,0);
+}
+Packaging & Signing
+Windows: signed .exe via Tauri; macOS: signed & notarized .app/.dmg; Linux: AppImage/Deb/RPM. Optional auto-update via Tauri Updater.
+Open/Save/Export
+'.capplan' file = zip of JSON parts. Excel export writes values-only sheets: Settings, Resources, Assignments, Heatmap, Project_View. PDF via print-to-PDF or pdf-lib.
+8) Test Plan (Acceptance Criteria)
+1. Weeks: StartDate=2026-01-05 & Weeks=12 → labels Wk2..Wk13 with matching dates.
+2. Resource derived hours: SWH=40, Focus=0.6, Plan=0.4, Fix=0.2 → 24/16/8.
+3. Assignment totals: André CRM 10w @1.0 → 160h; Nicolas UAT 2w @0.5 → 16h; César Moving Dialogs 8w @0.9 → 115.2h.
+4. Heatmap %: Nicolas Discovery Wk2–Wk5 = 0.75; Kata Test Wk10–Wk11 = 0.5.
+5. Heatmap Hours: 0.75→30h; 0.5→20h (based on SWH).
+6. Role KPIs (DEV): Focus=1152; Plannable=768; Allocated=736; Left for Fixes=416.
+7. Overlap handling: only overlapping weeks counted.
+8. Over-allocation warning when weekly sum Alloc% > 1.
+9. Exports: Excel contains all sheets with parity values.
+9) Implementation Milestones (Tauri)
+W1: Scaffold, schema, calc engine, Settings/Resources. W2: Assignments + validation + KPIs. W3:
+Heatmap/Project View + file I/O + Excel/CSV. W4: PDF + packaging/signing + QA + parity verification.
+10) Risks & Mitigations
+Print-to-PDF variance across OS (mitigate with pdf-lib fallback). WebView2 prerequisite on Windows (bootstrap installer). Locale/date formatting (ISO persist, locale display).
+Appendix: Developer Commands
+pnpm create tauri-app
+pnpm add react react-dom zustand @tanstack/react-table echarts exceljs jszip date-fns zod pnpm add -D typescript vite vitest @testing-library/react @testing-library/user-event playwright pnpm tauri dev
+pnpm test && pnpm playwright test pnpm tauri build
